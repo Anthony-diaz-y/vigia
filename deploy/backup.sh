@@ -6,12 +6,15 @@ DIR=/backups
 KEEP_DAYS="${BACKUP_KEEP_DAYS:-7}"
 export PGPASSWORD="${POSTGRES_PASSWORD:?POSTGRES_PASSWORD is required}"
 
-# Genera un dump comprimido y borra los que superan la retención
+# Genera un dump comprimido y, solo si salió bien, borra los que superan la retención
 run_backup() {
   stamp="$(date -u +%Y%m%d-%H%M%S)"
   tmp="$DIR/.vigia-$stamp.dump.part"
-  pg_dump -h db -U vigia -d vigia -Fc -f "$tmp"
-  mv "$tmp" "$DIR/vigia-$stamp.dump"
+  if ! pg_dump -h db -U vigia -d vigia -Fc -f "$tmp"; then
+    rm -f "$tmp"
+    return 1
+  fi
+  mv "$tmp" "$DIR/vigia-$stamp.dump" || return 1
   echo "backup written: vigia-$stamp.dump"
   find "$DIR" -name 'vigia-*.dump' -mtime +"$KEEP_DAYS" -print -delete
 }

@@ -35,7 +35,10 @@ apps/web/            Next.js App Router + Tailwind dashboard
 packages/contracts/  Shared zod request/response contracts
 packages/epidemiology/ Canonical contract and numerical kernels
 docker/              PostgreSQL bootstrap for local development and tests
-DEPLOYMENT.md        Railway, backfill, cutover and rollback
+docker/*.Dockerfile  Production images (API, web)
+deploy/              Caddyfile, server setup, update and backup scripts
+docker-compose.prod.yml  Production stack (Postgres, API, web, Caddy, backup)
+DEPLOYMENT.md        Oracle Cloud Always Free step-by-step guide
 ```
 
 Golden request/response fixtures used by the PostgreSQL e2e suite live in
@@ -156,8 +159,10 @@ aggregates all uploads.
 
 ## Deployment
 
-Railway services, environment variables, backfill, dual-run, rollback and the
-2M-row performance gate: `DEPLOYMENT.md`.
+Vigia runs for free on one Oracle Cloud Always Free Ampere A1 VM with Docker
+Compose (PostgreSQL, API, web, Caddy with automatic HTTPS and daily backups).
+Step-by-step guide from account creation to a working HTTPS URL, updates,
+backups and troubleshooting: `DEPLOYMENT.md`.
 
 ## Data sources
 

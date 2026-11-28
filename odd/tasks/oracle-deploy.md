@@ -16,13 +16,14 @@ user step by step.
 
 ## Tasks
 
-- T1. S2-S4, S7 — production Dockerfiles, docker-compose.prod.yml, Caddyfile, env generator script, Next standalone output; local smoke test — worker — commit: pending
-- T2. S5 — backup service/script with retention — worker (with T1) — commit: pending
-- T3. S6 — rewrite DEPLOYMENT.md (Oracle step by step) and README deployment section — worker (with T1) — commit: pending
+- T1. S2-S4, S7 — production Dockerfiles, docker-compose.prod.yml, Caddyfile, env generator script, Next standalone output; local smoke test — worker — commit: f7b2163
+- T2. S5 — backup service/script with retention — worker (with T1) — commit: f7b2163
+- T3. S6 — rewrite DEPLOYMENT.md (Oracle step by step) and README deployment section — worker (with T1) — commit: f7b2163
 - T4. S1, S6 — guide the user through Oracle account, VM, network, DNS, deploy and verification — parent, interactive — commit: n/a
 
 ## Log
 
 - L1. User request: "yo ya manejo vercel, neon y render me gustaír probar nuevas opciones mejores entonces si me recomiendas la opción gratuita B podemos utilizar esa opción pero neceisot que me guies paso a paso"
 - L2. Context: previous message said Railway will not be used ("no vamos a desplegar en railway"); research (Nov 2026): Oracle Always Free A1 is now 2 OCPU / 12 GB; Vercel functions cap bodies at 4.5 MB; Render free Postgres expires at 30 days.
+- L4. Verification: independent verify PASS for S2-S6; S7 local smoke test by the worker (health, login, uploads, preview, upload, web, 413 over 60 MB, HTTP→HTTPS, idempotent migrations, backup restore). Parent fixed backup first-run loop, setup.sh domain/email validation. Slice: f7b2163 holds T1-T3 in one commit (783 authored lines, past ~400) because images, compose, scripts and guide only work together; split by file kind if a reviewer asks.
 - L3. Evidence: at runtime the API only writes to VIGIA_DATA_DIR (reads only in the backfill-generic CLI), so disk persistence is nice-to-have, not required.

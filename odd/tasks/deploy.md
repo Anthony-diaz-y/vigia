@@ -17,10 +17,10 @@ removed.
 
 ## Tasks
 
-- T1. S2 — remove Oracle-only artifacts — worker — commit: pending
-- T2. S3, S4 — split env loading/templates and direct API base URL in the web client — worker — commit: pending
-- T3. S5, S6 — Render (render.yaml or settings) and Vercel (vercel.json) configuration — worker — commit: pending
-- T4. S7 — rewrite DEPLOYMENT.md and README deployment section — worker — commit: pending
+- T1. S2 — remove Oracle-only artifacts — worker — commit: 961943f
+- T2. S3, S4 — split env loading/templates and direct API base URL in the web client — worker — commit: 961943f
+- T3. S5, S6 — Render (render.yaml or settings) and Vercel (vercel.json) configuration — worker — commit: 961943f
+- T4. S7 — rewrite DEPLOYMENT.md and README deployment section — worker — commit: 961943f
 - T5. S1, S7 — guide the user through Neon, Render and Vercel — parent, interactive — commit: n/a
 
 ## Log
@@ -30,3 +30,4 @@ removed.
 - L3. Evidence: at runtime the API only writes to VIGIA_DATA_DIR (reads only in the backfill-generic CLI), so Render's ephemeral disk is acceptable.
 - L4. Oracle setup delivered and reviewed (f7b2163, c1d3af7, bab36de) but the user could not complete the Oracle card verification.
 - L5. Requirement change, user verbatim: "no me deja sabes uqe mejor hagamoslo como lo conocemis con vercel, render y neon por ende borra todo lo innecesairo y separa las vaierables de frontend y backend". Specs rewritten for Vercel + Render + Neon; file renamed from oracle-deploy.md to deploy.md.
+- L6. Verification: independent verify PASS for S1-S8 (build, typecheck, lint, tests, next build with NEXT_PUBLIC_API_URL inlined). Slice: 961943f holds T1-T4 (1013 changed lines, 660 of them deletions of Oracle artifacts) because removal, env split, platform configs and guide only work together.

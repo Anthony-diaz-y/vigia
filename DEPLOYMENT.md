@@ -149,17 +149,19 @@ automatically from the Git integration.
 
 ## 6. Local development variables
 
-Each app reads its own file; none is committed.
+Only one local file holds values, and it is never committed:
 
-- **`apps/api/.env`** (API; the root `.env` is only a fallback for older setups).
-- **`apps/web/.env.local`** (web; Next loads it automatically).
-- **`.env`** at the root: only the local docker compose PostgreSQL.
+- **`apps/api/.env`** (copied from `apps/api/.env.example`): the API settings and
+  the credentials of the local docker compose PostgreSQL (`docker-compose.yml`
+  reads them from this file).
+- The web needs no local file. `apps/web/.env.example` documents its variables;
+  create `apps/web/.env.local` only to override them.
 
 | File                | Variable               | Required | Example placeholder                                              |
 | ------------------- | ---------------------- | -------- | ---------------------------------------------------------------- |
-| `.env` (root)       | `POSTGRES_USER`        | yes      | `vigia`                                                          |
-| `.env` (root)       | `POSTGRES_PASSWORD`    | yes      | `change-me`                                                      |
-| `.env` (root)       | `POSTGRES_DB`          | yes      | `vigia`                                                          |
+| `apps/api/.env`     | `POSTGRES_USER`        | yes      | `vigia_app`                                                      |
+| `apps/api/.env`     | `POSTGRES_PASSWORD`    | yes      | `change-me`                                                      |
+| `apps/api/.env`     | `POSTGRES_DB`          | yes      | `vigia`                                                          |
 | `apps/api/.env`     | `VIGIA_DATABASE_URL`   | yes      | `postgresql://vigia:change-me@localhost:55432/vigia`             |
 | `apps/api/.env`     | `VIGIA_AUTH_SECRET`    | prod     | `change-me-with-at-least-32-random-characters`                   |
 | `apps/api/.env`     | `VIGIA_ADMIN_EMAIL`    | no       | `admin@vigia.local`                                              |

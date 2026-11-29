@@ -1,12 +1,10 @@
-# PostgreSQL de desarrollo; las credenciales salen del .env de la raíz
+# PostgreSQL de desarrollo; toma POSTGRES_USER, POSTGRES_PASSWORD y POSTGRES_DB de apps/api/.env
 services:
   db:
     image: postgres:16-alpine
     container_name: vigia-pg
-    environment:
-      POSTGRES_USER: ${POSTGRES_USER:?set POSTGRES_USER in .env}
-      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?set POSTGRES_PASSWORD in .env}
-      POSTGRES_DB: ${POSTGRES_DB:?set POSTGRES_DB in .env}
+    env_file:
+      - apps/api/.env
     ports:
       - '55432:5432'
     volumes:

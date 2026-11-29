@@ -49,10 +49,7 @@ API structure and conventions: `apps/api/README.md`.
 
 ```bash
 pnpm install
-cp .env.example .env                           # root: only POSTGRES_* for docker compose
-cp apps/api/.env.example apps/api/.env         # API variables
-cp apps/web/.env.example apps/web/.env.local   # web variables
-# replace every change-me value
+cp apps/api/.env.example apps/api/.env   # the only local env file; replace every change-me value
 docker compose up -d
 pnpm migration:run
 pnpm dev
@@ -64,12 +61,12 @@ pnpm dev
   `VIGIA_API_URL` (default `http://localhost:3001`). With it set, the browser
   calls that API URL directly (production on Vercel + Render).
 
-Variables are split by service. `apps/api/.env` (API; the root `.env` is only a
-fallback for older setups) holds the `VIGIA_*` settings and `DEEPSEEK_API_KEY`;
-`apps/web/.env.local` holds `VIGIA_API_URL` and `NEXT_PUBLIC_API_URL`; the root
-`.env` keeps only the PostgreSQL user, password and database that docker compose
-creates (the same values go in `VIGIA_DATABASE_URL`). Full tables are in
-`DEPLOYMENT.md`. `VIGIA_DATABASE_URL` is required.
+Variables are split by service. `apps/api/.env` is the only local env file: it
+holds the PostgreSQL user, password and database that docker compose creates
+(the same values go in `VIGIA_DATABASE_URL`), the `VIGIA_*` settings and
+`DEEPSEEK_API_KEY`. The web needs no local file (`VIGIA_API_URL` defaults to
+`http://localhost:3001`); `apps/web/.env.example` documents `NEXT_PUBLIC_API_URL`
+for Vercel. Full tables are in `DEPLOYMENT.md`. `VIGIA_DATABASE_URL` is required.
 `VIGIA_ADMIN_PASSWORD` has no default: the API refuses to start without it while
 the `users` table is empty (migrations and backfills do not need it).
 Optional settings and their defaults: `PORT` (3001), `VIGIA_SESSION_HOURS` (12),

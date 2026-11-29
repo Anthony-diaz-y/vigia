@@ -36,17 +36,6 @@ describe('loadConfig', () => {
     expect(config.databaseSsl).toBe(false)
   })
 
-  it('prefers the explicit VIGIA_TS_DATABASE_URL override', () => {
-    const config = loadConfig({
-      ...REQUIRED,
-      NODE_ENV: 'test',
-      VIGIA_DATABASE_URL: 'postgresql+psycopg://vigia:vigia@localhost:55432/vigia',
-      VIGIA_TS_DATABASE_URL: 'postgresql://vigia:vigia@localhost:55432/vigia_ts',
-    })
-
-    expect(config.databaseUrl).toBe('postgresql://vigia:vigia@localhost:55432/vigia_ts')
-  })
-
   it('rejects the development defaults in production', () => {
     expect(() =>
       loadConfig({

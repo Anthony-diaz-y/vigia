@@ -30,7 +30,7 @@ TypeScript end to end:
 apps/api/            NestJS API: ingestion, analysis, forecast, explain,
                      recommendations, export
 apps/api/config/     Per-source column mapping and PII rules (YAML)
-apps/api/src/cli/    Migrations and backfills run with tsx
+apps/api/src/cli/    Migrations run with tsx
 apps/web/            Next.js App Router + Tailwind dashboard
 packages/contracts/  Shared zod request/response contracts
 packages/epidemiology/ Canonical contract and numerical kernels
@@ -68,7 +68,7 @@ holds the PostgreSQL user, password and database that docker compose creates
 `http://localhost:3001`); `apps/web/.env.example` documents `NEXT_PUBLIC_API_URL`
 for Vercel. Full tables are in `DEPLOYMENT.md`. `VIGIA_DATABASE_URL` is required.
 `VIGIA_ADMIN_PASSWORD` has no default: the API refuses to start without it while
-the `users` table is empty (migrations and backfills do not need it).
+the `users` table is empty (migrations do not need it).
 Optional settings and their defaults: `PORT` (3001), `VIGIA_SESSION_HOURS` (12),
 `VIGIA_CORS_ORIGINS` (`http://localhost:3000,http://localhost:5173`),
 `VIGIA_DATA_DIR` (`data`), `VIGIA_DATABASE_SSL` (false), `DEEPSEEK_API_KEY`.
@@ -104,7 +104,6 @@ pnpm lint
 pnpm format:check
 pnpm test                    # unit tests
 pnpm --filter @vigia/api test:db   # PostgreSQL e2e in a throwaway <db>_test database
-pnpm --filter @vigia/api backfill  # legacy database -> target (cutover)
 ```
 
 ## API
@@ -128,8 +127,6 @@ pnpm --filter @vigia/api backfill  # legacy database -> target (cutover)
 - Analysis, forecast, recommendations and explanation endpoints accept
   `indicator`; for non-dengue topics their wording is neutral and, with
   `DEEPSEEK_API_KEY`, alert actions are AI suggestions marked as such.
-- `pnpm --filter @vigia/api backfill:generic` fills column roles and generic
-  rows for uploads created before flexible datasets.
 - `GET /api/uploads`, `GET /api/uploads/:id/quality`, `DELETE /api/uploads` —
   upload catalog and quality report; deleting is for administrators.
 - `GET /api/analysis/{series,interannual,heatmap,ranking,anomalies}` —

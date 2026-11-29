@@ -50,7 +50,7 @@ src/
 │   │   ├── services/
 │   │   └── lib/
 │   └── recommendations/        # module, controllers, services
-├── cli/                        # entrypoints con tsx: migraciones y backfills
+├── cli/                        # entrypoint con tsx: migraciones (migrate.ts)
 └── types/                      # declaraciones ambientales
 ```
 
@@ -100,5 +100,4 @@ pnpm --filter @vigia/api typecheck     # TypeScript sin emitir
 pnpm --filter @vigia/api test          # pruebas unitarias
 pnpm --filter @vigia/api test:db       # e2e contra PostgreSQL
 pnpm --filter @vigia/api migration:run # aplica migraciones
-pnpm --filter @vigia/api backfill      # migra datos legacy
 ```

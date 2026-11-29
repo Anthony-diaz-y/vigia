@@ -84,7 +84,7 @@ and add the variables of the table.
 
 `PORT` is set by Render itself; the API listens on it (default `3001` locally).
 In production the API refuses to start with a weak `VIGIA_AUTH_SECRET`, a
-`change-me` placeholder or the legacy admin password.
+`change-me` placeholder or the default admin password.
 
 ### First deploy, logs and first login
 

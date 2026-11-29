@@ -61,6 +61,7 @@ de una (o en el layout), vive en `shared/`.
 | `/pronostico`      | `pronostico`      |
 | `/explicacion`     | `explicacion`     |
 | `/archivos`        | `archivos`        |
+| `/usuarios`        | `usuarios`        |
 
 ## Páginas que se adaptan al archivo
 

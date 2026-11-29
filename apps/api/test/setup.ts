@@ -15,7 +15,6 @@ process.env.NODE_ENV = 'test'
 process.env.VIGIA_AUTH_SECRET = 'test-secret-for-signing-sessions'
 process.env.VIGIA_ADMIN_PASSWORD = 'test-admin-password'
 process.env.VIGIA_DATABASE_URL = testDatabaseUrl
-process.env.VIGIA_TS_DATABASE_URL = testDatabaseUrl
 process.env.VIGIA_DATA_DIR = dataDir
 process.env.VIGIA_CORS_ORIGINS = 'http://localhost:3000'
 delete process.env.DEEPSEEK_API_KEY

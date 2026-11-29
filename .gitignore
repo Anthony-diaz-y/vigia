@@ -19,6 +19,11 @@ coverage/
 # Artefactos de herramientas
 .playwright-mcp/
 
+# Herramientas locales
+.atl/
+.superpowers/
+.commandcode/
+
 # Sistema
 .DS_Store
 Thumbs.db

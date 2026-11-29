@@ -23,7 +23,6 @@ const rawSchema = z
     // Opcional para los CLI; la API la exige al crear el primer administrador
     VIGIA_ADMIN_PASSWORD: z.string().min(8).optional(),
     VIGIA_DATABASE_URL: z.string({ error: 'is required' }).min(1, 'is required'),
-    VIGIA_TS_DATABASE_URL: z.string().min(1).optional(),
     VIGIA_DATA_DIR: z.string().min(1).default('data'),
     VIGIA_CORS_ORIGINS: z.string().default('http://localhost:3000,http://localhost:5173'),
     VIGIA_DATABASE_SSL: z.enum(['true', 'false']).default('false'),
@@ -55,7 +54,7 @@ const rawSchema = z
         message: 'set a non-default VIGIA_ADMIN_PASSWORD in production',
       })
     }
-    if (PLACEHOLDER.test(raw.VIGIA_TS_DATABASE_URL ?? raw.VIGIA_DATABASE_URL)) {
+    if (PLACEHOLDER.test(raw.VIGIA_DATABASE_URL)) {
       context.addIssue({
         code: 'custom',
         path: ['VIGIA_DATABASE_URL'],
@@ -76,7 +75,7 @@ export const appConfigSchema = rawSchema.transform((raw) => ({
       password: raw.VIGIA_ADMIN_PASSWORD,
     },
   },
-  databaseUrl: normalizeDatabaseUrl(raw.VIGIA_TS_DATABASE_URL ?? raw.VIGIA_DATABASE_URL),
+  databaseUrl: normalizeDatabaseUrl(raw.VIGIA_DATABASE_URL),
   dataDir: resolve(raw.VIGIA_DATA_DIR),
   corsOrigins: raw.VIGIA_CORS_ORIGINS.split(',')
     .map((origin) => origin.trim())

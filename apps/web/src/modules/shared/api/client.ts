@@ -1,5 +1,5 @@
 import axios from 'axios'
-import type { AxiosError } from 'axios'
+import type { AxiosError, InternalAxiosRequestConfig } from 'axios'
 
 import { resolveApiBaseUrl } from './base-url'
 import { clearSession, getSession } from './session'
@@ -23,6 +23,18 @@ const client = axios.create({ baseURL: resolveApiBaseUrl(process.env.NEXT_PUBLIC
 
 const LOGIN_URL = '/api/auth/login'
 
+// Esperas entre reintentos mientras la API gratuita despierta (Render tarda cerca de un minuto)
+const RETRY_DELAYS_MS = [3_000, 8_000, 15_000, 30_000]
+const WAKING_STATUSES = new Set([502, 503, 504])
+
+type RetryConfig = InternalAxiosRequestConfig & { retryCount?: number }
+
+// Indica si el error parece la API dormida o arrancando y se puede reintentar
+function isWakingError(error: AxiosError): boolean {
+  const status = error.response?.status
+  return status === undefined ? error.code !== 'ERR_CANCELED' : WAKING_STATUSES.has(status)
+}
+
 // Adjunta la sesión del usuario a cada petición
 client.interceptors.request.use((config) => {
   const session = getSession()
@@ -35,7 +47,14 @@ client.interceptors.request.use((config) => {
 // Convierte las respuestas de error en ApiError con el detalle del backend
 client.interceptors.response.use(
   (response) => response,
-  (error: AxiosError) => {
+  async (error: AxiosError) => {
+    const config = error.config as RetryConfig | undefined
+    const attempt = config?.retryCount ?? 0
+    if (config && isWakingError(error) && attempt < RETRY_DELAYS_MS.length) {
+      config.retryCount = attempt + 1
+      await new Promise((resolve) => setTimeout(resolve, RETRY_DELAYS_MS[attempt]))
+      return client.request(config)
+    }
     const status = error.response?.status
     if (!status) {
       return Promise.reject(error)

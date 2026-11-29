@@ -40,8 +40,9 @@ Render redeploy.
    `-pooler`) and keep a direct one for `pnpm migration:run`.
 4. Keep `?sslmode=require` in the URL. Neon certificates are signed by a public
    CA, so verification passes. Recent `pg` versions print a deprecation warning
-   about `sslmode=require` in the logs; it is harmless. If you get a
-   certificate error, use `sslmode=no-verify` instead.
+   about `sslmode=require` in the logs; it is harmless. Never switch to
+   `sslmode=no-verify`: it turns off certificate checks for the database
+   connection. Use `sslmode=verify-full` if you want the strictest check.
 5. Neon scales the compute to zero after about 5 minutes idle. The first query
    after that takes a second or two; the API retries the connection.
 
@@ -184,7 +185,7 @@ so `VIGIA_CORS_ORIGINS` must include `http://localhost:3000`.
 | Login returns 401                                  | Wrong email or password. They come from `VIGIA_ADMIN_EMAIL` / `VIGIA_ADMIN_PASSWORD` on the first start only; five failures lock the email for 15 minutes. |
 | `invalid configuration: ...` in Render logs        | A required variable is missing or weak (secret shorter than 32 characters, `change-me` password, no database URL). Fix and redeploy.         |
 | `SSL/TLS required`, `no pg_hba.conf entry`         | `VIGIA_DATABASE_SSL` is not `true` or the URL lacks `?sslmode=require`.                                                                        |
-| `self-signed certificate` / certificate errors     | Use `sslmode=no-verify` in the Neon URL.                                                                                                       |
+| `self-signed certificate` / certificate errors | Copy the connection string again from Neon (it must keep `sslmode=require`); do not disable verification with `no-verify`. |
 | `too many connections` on Neon                     | Use the pooled Neon string (`-pooler` host) in `VIGIA_DATABASE_URL`.                                                                           |
 | API restarts while uploading a big file            | Render free has 512 MB of RAM; use `.csv` or a bigger instance.                                                                                |
 | Vercel build fails with `Cannot find module @vigia/...` | Root Directory must be `apps/web` with source files outside it included, and `vercel.json` must not be overridden in the dashboard.      |

@@ -1,6 +1,7 @@
 import axios from 'axios'
 import type { AxiosError } from 'axios'
 
+import { resolveApiBaseUrl } from './base-url'
 import { clearSession, getSession } from './session'
 
 // Parámetros de consulta aceptados por la API
@@ -17,7 +18,8 @@ export class ApiError extends Error {
   }
 }
 
-const client = axios.create()
+// Next solo inyecta NEXT_PUBLIC_API_URL si se lee con este nombre literal
+const client = axios.create({ baseURL: resolveApiBaseUrl(process.env.NEXT_PUBLIC_API_URL) })
 
 const LOGIN_URL = '/api/auth/login'
 

@@ -87,8 +87,11 @@ export const appConfigSchema = rawSchema.transform((raw) => ({
 
 export type AppConfig = z.output<typeof appConfigSchema>
 
-// Carga el primer archivo .env que exista, para scripts que no arrancan Nest
-export function loadEnvFiles(paths: readonly string[] = ['.env', '../../.env']): void {
+// Archivos de entorno en orden de prioridad: apps/api/.env y, por compatibilidad, el .env de la raíz
+export const ENV_FILE_PATHS: readonly string[] = ['.env', '../../.env']
+
+// Carga el primer archivo .env que exista, para scripts que no arrancan Nest; sin archivo usa el entorno de la plataforma
+export function loadEnvFiles(paths: readonly string[] = ENV_FILE_PATHS): void {
   for (const path of paths) {
     const candidate = resolve(path)
     if (existsSync(candidate)) {

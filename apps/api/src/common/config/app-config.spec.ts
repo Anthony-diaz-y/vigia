@@ -1,11 +1,15 @@
-import { resolve } from 'node:path'
+import { mkdtempSync, rmSync, writeFileSync } from 'node:fs'
+import { tmpdir } from 'node:os'
+import { join, resolve } from 'node:path'
 
-import { describe, expect, it } from 'vitest'
+import { afterEach, describe, expect, it } from 'vitest'
 
 import {
   DEFAULT_AUTH_SECRET,
   LEGACY_ADMIN_PASSWORD,
+  ENV_FILE_PATHS,
   loadConfig,
+  loadEnvFiles,
   normalizeDatabaseUrl,
 } from './app-config'
 
@@ -143,5 +147,48 @@ describe('normalizeDatabaseUrl', () => {
   it('translates both psycopg prefixes', () => {
     expect(normalizeDatabaseUrl('postgresql+psycopg://u:p@h/db')).toBe('postgresql://u:p@h/db')
     expect(normalizeDatabaseUrl('postgres+psycopg://u:p@h/db')).toBe('postgres://u:p@h/db')
+  })
+})
+
+describe('loadEnvFiles', () => {
+  const dirs: string[] = []
+  const KEY = 'VIGIA_TEST_ENV_ORDER'
+
+  afterEach(() => {
+    delete process.env[KEY]
+    for (const dir of dirs.splice(0)) {
+      rmSync(dir, { recursive: true, force: true })
+    }
+  })
+
+  // Crea un archivo de entorno temporal con un valor para la clave de prueba
+  function envFile(value: string): string {
+    const dir = mkdtempSync(join(tmpdir(), 'vigia-env-'))
+    dirs.push(dir)
+    const path = join(dir, 'file.env')
+    writeFileSync(path, `${KEY}=${value}\n`)
+    return path
+  }
+
+  it('prefers the first file (apps/api) over the root fallback', () => {
+    loadEnvFiles([envFile('api'), envFile('root')])
+    expect(process.env[KEY]).toBe('api')
+  })
+
+  it('falls back to the next file when the first does not exist', () => {
+    loadEnvFiles([join(tmpdir(), 'vigia-missing', 'file.env'), envFile('root')])
+    expect(process.env[KEY]).toBe('root')
+  })
+
+  it('leaves the platform environment untouched when no file exists', () => {
+    process.env[KEY] = 'platform'
+    loadEnvFiles([join(tmpdir(), 'vigia-missing', 'file.env')])
+    expect(process.env[KEY]).toBe('platform')
+  })
+
+  it('lists apps/api first and the root file second by default', () => {
+    expect(ENV_FILE_PATHS).toHaveLength(2)
+    expect(ENV_FILE_PATHS[0]).not.toContain('..')
+    expect(ENV_FILE_PATHS[1]).toContain('../..')
   })
 })

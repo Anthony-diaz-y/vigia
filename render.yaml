@@ -1,0 +1,33 @@
+# Blueprint de Render: la API de Vigia como servicio web gratuito con la imagen Docker del monorepo
+services:
+  - type: web
+    name: vigia-api
+    runtime: docker
+    plan: free
+    region: oregon
+    dockerfilePath: ./docker/api.Dockerfile
+    dockerContext: .
+    healthCheckPath: /api/health
+    autoDeployTrigger: commit
+    envVars:
+      - key: NODE_ENV
+        value: production
+      # Cadena directa de Neon (con ?sslmode=require)
+      - key: VIGIA_DATABASE_URL
+        sync: false
+      - key: VIGIA_DATABASE_SSL
+        value: 'true'
+      - key: VIGIA_AUTH_SECRET
+        generateValue: true
+      - key: VIGIA_ADMIN_EMAIL
+        sync: false
+      - key: VIGIA_ADMIN_PASSWORD
+        sync: false
+      # Dominio de Vercel, por ejemplo https://vigia.vercel.app
+      - key: VIGIA_CORS_ORIGINS
+        sync: false
+      - key: DEEPSEEK_API_KEY
+        sync: false
+      # El disco de Render gratis es efímero; la API solo escribe temporales
+      - key: VIGIA_DATA_DIR
+        value: /tmp/vigia-data

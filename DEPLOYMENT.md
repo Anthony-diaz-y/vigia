@@ -1,297 +1,190 @@
-# Deployment on Oracle Cloud (Always Free)
+# Deployment: Vercel + Render + Neon (free tiers)
 
-Step-by-step guide to run Vigia for free on one Oracle Cloud Always Free
-Ampere A1 VM, with Docker Compose and automatic HTTPS.
+Step-by-step guide to run Vigia for free:
 
-What you end up with:
-
-- One VM (Ubuntu 24.04 aarch64, 2 OCPU, 12 GB RAM, up to 200 GB disk) that never sleeps.
-- Five containers: PostgreSQL, API, web, Caddy (HTTPS reverse proxy) and a daily backup job.
-- Only ports 80/443 (and SSH) reachable from the internet. PostgreSQL is never published.
-- Secrets generated on the server; they are never committed.
-- No 4.5 MB upload limit (uploads of up to 50 MB go straight to the API) and no 1 GB database cap.
+- **Neon**: PostgreSQL database.
+- **Render**: NestJS API (Docker, free web service).
+- **Vercel**: Next.js web.
 
 ```
-Internet ──443──> Caddy ──/api/*──> api:3001 ──> db:5432
-                    └─────others──> web:3000 ──(/api rewrite)──> api:3001
+Browser ──> Vercel (web, static pages + JS)
+   │
+   └──NEXT_PUBLIC_API_URL──> Render (API) ──SSL──> Neon (PostgreSQL)
 ```
 
-## 1. Create the Oracle Cloud account
-
-1. Go to <https://www.oracle.com/cloud/free/> and choose **Start for free**.
-2. Pick your **home region** carefully: it cannot be changed later and Always Free
-   resources live only there. Choose a region close to your users that usually has
-   Ampere A1 capacity (for example `sa-saopaulo-1` or `us-ashburn-1`).
-3. A credit/debit card is required for identity verification. A small temporary
-   hold may appear and is released. You are not charged while you stay within
-   Always Free resources.
-4. Stay on the **Always Free** tier. If you upgrade to Pay As You Go, still keep
-   every resource labelled "Always Free eligible".
-
-## 2. Create the Ampere A1 VM
-
-1. Console menu → **Compute → Instances → Create instance**.
-2. Name: `vigia`.
-3. **Image**: Canonical Ubuntu 24.04 (aarch64 / "Minimal aarch64" also works).
-4. **Shape**: Ampere → `VM.Standard.A1.Flex` with **2 OCPU and 12 GB** memory.
-5. **Networking**: create a new VCN with a public subnet and keep
-   **Assign a public IPv4 address** enabled.
-6. **SSH keys**: generate a key pair on your machine
-   (`ssh-keygen -t ed25519 -f ~/.ssh/vigia_oracle`) and upload the **public** key
-   (`vigia_oracle.pub`), or let Oracle generate one and download the private key.
-7. **Boot volume**: set a custom size of **100 GB** (Always Free allows 200 GB in total).
-8. Create the instance and wait until it is **Running**.
-
-If you get **Out of capacity for shape VM.Standard.A1.Flex**: try again later
-(early morning works best), try another **availability domain** in the same
-region, or temporarily create it with 1 OCPU / 6 GB and resize later.
-
-## 3. Reserve a public IP
-
-The auto-assigned IP can change if the instance is recreated. Make it permanent:
-
-1. **Networking → IP management → Reserved public IPs → Reserve public IP address**.
-2. Open the instance → **Attached VNICs** → the primary VNIC → **IPv4 addresses**
-   → edit the address → **No public IP**, save, then edit again and choose
-   **Reserved public IP** and pick the one you created.
-
-Write the IP down (`<PUBLIC_IP>` below).
-
-## 4. Open the network (VCN security list)
-
-1. **Networking → Virtual cloud networks →** your VCN **→ Subnets →** public subnet
-   **→ Security Lists →** Default Security List **→ Add Ingress Rules**.
-2. Add these rules (Source CIDR, IP protocol TCP, destination port):
-   - `0.0.0.0/0` → `80`
-   - `0.0.0.0/0` → `443`
-   - SSH (`22`) is usually there already; restrict its source to `<YOUR_IP>/32`
-     if your home IP is stable.
-
-## 5. Connect and open the Ubuntu firewall
-
-Oracle's Ubuntu images ship iptables rules that reject everything but SSH, even
-after the security list is open.
-
-```bash
-ssh -i ~/.ssh/vigia_oracle ubuntu@<PUBLIC_IP>
-
-sudo iptables -I INPUT 5 -p tcp --dport 80 -m conntrack --ctstate NEW -j ACCEPT
-sudo iptables -I INPUT 5 -p tcp --dport 443 -m conntrack --ctstate NEW -j ACCEPT
-sudo apt-get update && sudo apt-get install -y iptables-persistent netfilter-persistent
-sudo netfilter-persistent save
-sudo iptables -L INPUT -n --line-numbers   # 80 and 443 must appear before any REJECT rule
-```
-
-If the listing shows a `REJECT` line above the new rules, repeat the two
-`iptables -I` commands with position `1` instead of `5` and save again.
-
-## 6. Install Docker Engine and the Compose plugin
-
-```bash
-sudo apt-get update
-sudo apt-get install -y ca-certificates curl git openssl
-sudo install -m 0755 -d /etc/apt/keyrings
-sudo curl -fsSL https://download.docker.com/linux/ubuntu/gpg -o /etc/apt/keyrings/docker.asc
-sudo chmod a+r /etc/apt/keyrings/docker.asc
-echo "deb [arch=$(dpkg --print-architecture) signed-by=/etc/apt/keyrings/docker.asc] https://download.docker.com/linux/ubuntu $(. /etc/os-release && echo $VERSION_CODENAME) stable" | sudo tee /etc/apt/sources.list.d/docker.list >/dev/null
-sudo apt-get update
-sudo apt-get install -y docker-ce docker-ce-cli containerd.io docker-buildx-plugin docker-compose-plugin
-sudo usermod -aG docker "$USER"
-```
-
-Log out and back in (so the `docker` group applies), then check:
-
-```bash
-docker run --rm hello-world
-docker compose version
-```
-
-## 7. Get a free domain name
-
-Caddy needs a domain name to issue an HTTPS certificate.
-
-**Recommended: DuckDNS** (free subdomain).
-
-1. Sign in at <https://www.duckdns.org> and create a subdomain, e.g. `vigia-demo`
-   (you get `vigia-demo.duckdns.org`).
-2. Set its **current ip** to `<PUBLIC_IP>` and click **update ip**.
-
-**Alternative: sslip.io** (no account). Use `<PUBLIC_IP with dashes>.sslip.io`,
-for example `129-151-10-20.sslip.io` for `129.151.10.20`. It resolves
-automatically; Let's Encrypt rate limits are shared, so DuckDNS is more reliable.
-
-If you own a domain, create an **A record** pointing to `<PUBLIC_IP>` instead.
-
-Check that DNS is ready before continuing:
-
-```bash
-dig +short vigia-demo.duckdns.org   # must print <PUBLIC_IP>
-```
-
-## 8. Clone the repository and generate the secrets
-
-```bash
-git clone <REPOSITORY_URL> vigia
-cd vigia
-bash deploy/setup.sh
-```
-
-The script asks for the domain, your email (certificate notices and first admin
-login) and an optional DeepSeek API key, then writes `.env` in the repository
-root (mode 600, ignored by git) with random values for `POSTGRES_PASSWORD`,
-`VIGIA_AUTH_SECRET` and `VIGIA_ADMIN_PASSWORD`. It never overwrites an existing
-file unless you pass `--force`. You can also pass `--domain` and `--email`.
-
-Read the generated admin password on the server only:
-
-```bash
-grep VIGIA_ADMIN_PASSWORD .env
-```
-
-## 9. Start Vigia
-
-```bash
-docker compose -f docker-compose.prod.yml up -d --build
-```
-
-The first build compiles everything on the VM and takes several minutes on ARM.
-The API runs the database migrations before it starts.
-
-```bash
-docker compose -f docker-compose.prod.yml ps        # all services Up / healthy
-docker compose -f docker-compose.prod.yml logs -f caddy
-curl -s https://<YOUR_DOMAIN>/api/health
-```
-
-## 10. First login
-
-Open `https://<YOUR_DOMAIN>/login` and sign in with the email you gave to
-`setup.sh` and the password from `grep VIGIA_ADMIN_PASSWORD .env`. Then upload a
-CSV from `apps/api/test/fixtures/` to check the whole flow. Create your own
-administrator user from the app and use that one from now on.
-
-## 11. Updates
-
-```bash
-cd ~/vigia
-bash deploy/update.sh
-```
-
-It runs `git pull`, rebuilds the images, restarts the services (migrations run
-automatically) and prunes old images. Data lives in Docker named volumes and
-survives updates.
-
-## 12. Backups
-
-The `backup` service writes a custom-format `pg_dump` every 24 hours (the first
-one right after start-up) to `/var/backups/vigia` on the VM and deletes dumps
-older than 7 days (`BACKUP_KEEP_DAYS` in `.env` changes this).
-
-```bash
-sudo ls -lh /var/backups/vigia
-```
-
-Copy backups **off the VM** regularly. The directory belongs to root, so make a
-readable copy on the VM and download it with `scp` from your own machine:
-
-```bash
-sudo cp /var/backups/vigia/vigia-YYYYMMDD-HHMMSS.dump ~/ && sudo chown ubuntu: ~/vigia-*.dump
-scp -i ~/.ssh/vigia_oracle ubuntu@<PUBLIC_IP>:~/vigia-YYYYMMDD-HHMMSS.dump .
-```
-
-### Restore
-
-```bash
-cd ~/vigia
-docker compose -f docker-compose.prod.yml stop api web
-sudo cat /var/backups/vigia/vigia-YYYYMMDD-HHMMSS.dump | \
-  docker compose -f docker-compose.prod.yml exec -T db \
-  pg_restore -U vigia -d vigia --clean --if-exists --no-owner
-docker compose -f docker-compose.prod.yml start api web
-```
-
-To restore on a fresh VM, run steps 8 and 9 first, then the commands above
-(copy the dump to the VM with `scp` and use its path instead).
-
-## 13. Troubleshooting
-
-| Symptom | What to check |
-| --- | --- |
-| `Out of capacity` creating the VM | Retry later, try another availability domain, or start smaller (see step 2). |
-| Site does not load at all | VCN ingress rules for 80/443 (step 4), `iptables` rules and `netfilter-persistent save` (step 5), `docker compose ps` shows `caddy` with ports `0.0.0.0:80->80`, `0.0.0.0:443->443`. |
-| Browser shows a certificate error | `docker compose -f docker-compose.prod.yml logs caddy`. Usual causes: DNS does not point to the VM yet, port 80 is blocked (needed for the challenge), or too many attempts (Let's Encrypt rate limit; wait an hour). |
-| `api` keeps restarting | `docker compose -f docker-compose.prod.yml logs api`. A message beginning `invalid configuration:` names the bad variable in `.env`. |
-| Upload fails with 413 | The limit is 50 MB in the API and 60 MB in Caddy. |
-| Login fails after re-running `setup.sh --force` | The admin is created only while the `users` table is empty; the old password stays. Use the old one or restore from a backup. `--force` also changes `POSTGRES_PASSWORD`, which the existing database does not know: do not use it on a running install. |
-| Out of disk | `docker system df` and `docker image prune -f`; enlarge the boot volume in the console if needed. |
-
-Useful commands:
-
-```bash
-docker compose -f docker-compose.prod.yml logs -f api web
-docker compose -f docker-compose.prod.yml restart api
-docker compose -f docker-compose.prod.yml down      # stops; volumes are kept
-```
-
-Never run `down -v` on the real install: it deletes the database volume.
-
-## 14. Security notes
-
-- Use SSH keys only. In `/etc/ssh/sshd_config` keep `PasswordAuthentication no`.
-- Keep the OS patched automatically:
-  `sudo apt-get install -y unattended-upgrades && sudo dpkg-reconfigure -plow unattended-upgrades`.
-- Restrict port 22 in the security list to your IP if possible.
-- `.env` holds every secret (mode 600). Do not commit or share it.
-- Only Caddy publishes ports; PostgreSQL, API and web are reachable only inside the Docker network.
-- Changing `VIGIA_AUTH_SECRET` signs everyone out.
-
-## Environment reference
-
-`deploy/setup.sh` creates these in `.env`; `docker-compose.prod.yml` forwards
-the right ones to each container.
-
-| Variable | Notes |
-| --- | --- |
-| `DOMAIN` | Public host name served by Caddy; also the only allowed CORS origin. |
-| `ACME_EMAIL` | Email for Let's Encrypt. Also the first administrator login. |
-| `POSTGRES_PASSWORD` | Random; used by the database, the API and the backup job. |
-| `VIGIA_AUTH_SECRET` | Random, 64 characters; signs sessions. |
-| `VIGIA_ADMIN_EMAIL` / `VIGIA_ADMIN_PASSWORD` | First administrator, created only while the `users` table is empty. |
-| `DEEPSEEK_API_KEY` | Optional. Without it the explain endpoint uses the deterministic template. |
-| `BACKUP_DIR` | Host directory for backups (`/var/backups/vigia`). |
-| `BACKUP_KEEP_DAYS` | Optional retention in days (7). |
-| `HTTP_PORT` / `HTTPS_PORT` | Optional host ports for Caddy (80 / 443); useful for local tests. |
-
-The API in production rejects the default session secret, short secrets, the
-legacy administrator password and placeholder database URLs.
-
-## Local test of the production stack
-
-```bash
-ENV_FILE=/tmp/vigia-test.env BACKUP_DIR=/tmp/vigia-backups DOMAIN=localhost \
-  ACME_EMAIL=admin@vigia.test bash deploy/setup.sh
-HTTPS_PORT=8443 HTTP_PORT=8080 docker compose -p vigia-test \
-  --env-file /tmp/vigia-test.env -f docker-compose.prod.yml up -d --build
-curl -k https://localhost:8443/api/health
-HTTPS_PORT=8443 HTTP_PORT=8080 docker compose -p vigia-test \
-  --env-file /tmp/vigia-test.env -f docker-compose.prod.yml down -v
-```
-
-Caddy issues a local, untrusted certificate for `localhost` (hence `-k`).
-
-## Legacy data (optional)
-
-Only needed if a legacy deployment still holds the original data. The backfill
-reads its `uploads` rows, normalized Parquet files and `quality.json`, then
-writes metadata, canonical rows and quality issues into the target. It keeps
-upload ids and is idempotent by file hash.
-
-```bash
-# Run from the repository on a machine that can reach both databases.
-VIGIA_DATABASE_URL=postgresql://legacy... \
-VIGIA_TS_DATABASE_URL=postgresql://target... \
-pnpm --filter @vigia/api backfill -- --dry-run
-```
-
-Drop `--dry-run` for the real run. Uploads created before flexible datasets need
-their column roles once: `pnpm --filter @vigia/api backfill:generic`.
+The browser calls the API on Render directly, so uploads of up to 50 MB never
+pass through Vercel's 4.5 MB function body limit.
+
+Order matters: Neon first (you need its connection string), then Render (you
+need its URL), then Vercel (you need its URL for CORS), and finally one more
+Render redeploy.
+
+## 1. Neon (database)
+
+1. Sign in at <https://neon.com> and create a **project** (PostgreSQL 16 or newer).
+2. **Region**: pick the one closest to Render's region. The Blueprint uses
+   Render `oregon`, so choose AWS `US West 2 (Oregon)`. If you change the
+   region in `render.yaml`, change Neon's accordingly.
+3. Open **Connect** and copy the **direct** connection string (turn **Connection
+   pooling** off). It looks like:
+
+   ```
+   postgresql://<user>:<password>@ep-xxxx.us-west-2.aws.neon.tech/<db>?sslmode=require
+   ```
+
+   Why direct: the container runs the migrations and the API with the same
+   `VIGIA_DATABASE_URL`, and migrations run DDL in a single transaction. The
+   direct endpoint avoids any pooler (PgBouncer transaction mode) surprises, and
+   the API keeps its own pool of up to 10 connections. If one day you hit
+   Neon's connection limit, switch the API to the pooled string (host with
+   `-pooler`) and keep a direct one for `pnpm migration:run`.
+4. Keep `?sslmode=require` in the URL. Neon certificates are signed by a public
+   CA, so verification passes. Recent `pg` versions print a deprecation warning
+   about `sslmode=require` in the logs; it is harmless. If you get a
+   certificate error, use `sslmode=no-verify` instead.
+5. Neon scales the compute to zero after about 5 minutes idle. The first query
+   after that takes a second or two; the API retries the connection.
+
+## 2. Render (API)
+
+### Option A: Blueprint (recommended)
+
+1. Push the repository to GitHub.
+2. In Render: **New > Blueprint**, pick the repository and the branch. Render reads
+   `render.yaml` and creates the `vigia-api` web service (Docker build from
+   `docker/api.Dockerfile`, free plan, region `oregon`, health check
+   `/api/health`).
+3. Render asks for the variables marked `sync: false`. Fill them using the table
+   below. `VIGIA_AUTH_SECRET` is generated for you.
+4. Click **Apply**. The first build takes several minutes.
+
+### Option B: manual web service
+
+**New > Web Service**, connect the repository, then: **Runtime** Docker,
+**Dockerfile Path** `./docker/api.Dockerfile`, **Docker Build Context
+Directory** `.`, **Instance Type** Free, **Health Check Path** `/api/health`,
+and add the variables of the table.
+
+### API variables (Render service `vigia-api`)
+
+| Variable              | Required | Value / example                                                 |
+| --------------------- | -------- | --------------------------------------------------------------- |
+| `NODE_ENV`            | yes      | `production` (set by the Blueprint)                             |
+| `VIGIA_DATABASE_URL`  | yes      | Neon direct string, `postgresql://user:pass@host/db?sslmode=require` |
+| `VIGIA_DATABASE_SSL`  | yes      | `true` (set by the Blueprint)                                   |
+| `VIGIA_AUTH_SECRET`   | yes      | At least 32 random characters (generated by the Blueprint)      |
+| `VIGIA_ADMIN_EMAIL`   | no       | Email of the first administrator, default `admin@vigia.local`   |
+| `VIGIA_ADMIN_PASSWORD`| yes      | At least 8 characters, not `change-me` nor `vigia-admin`        |
+| `VIGIA_CORS_ORIGINS`  | yes      | Vercel URL(s), comma separated, e.g. `https://vigia.vercel.app` |
+| `DEEPSEEK_API_KEY`    | no       | DeepSeek key; leave empty to disable AI suggestions             |
+| `VIGIA_DATA_DIR`      | no       | `/tmp/vigia-data` (set by the Blueprint)                        |
+| `VIGIA_ADMIN_NAME`    | no       | Display name of the administrator, default `Administrador`      |
+| `VIGIA_SESSION_HOURS` | no       | Session length in hours, default `12`                           |
+
+`PORT` is set by Render itself; the API listens on it (default `3001` locally).
+In production the API refuses to start with a weak `VIGIA_AUTH_SECRET`, a
+`change-me` placeholder or the legacy admin password.
+
+### First deploy, logs and first login
+
+1. Open the service **Logs**. On every start the container applies the pending
+   migrations (`applied ...` / `database is up to date`) and then logs
+   `Vigia API listening on port ...`.
+2. Check `https://<service>.onrender.com/api/health`. It must answer `ok`.
+3. On its first start the API creates the administrator from
+   `VIGIA_ADMIN_EMAIL` / `VIGIA_ADMIN_PASSWORD`. That password is what you type
+   on the login page. Changing the variables later does not alter an existing
+   account; other users are managed on the **Usuarios** page.
+
+### Render free plan notes
+
+- **Cold start**: the service sleeps after 15 minutes without traffic and takes
+  about a minute to wake up. The first request (usually the login) is slow or
+  fails once; retry. An external pinger (for example every 10 minutes) keeps it
+  awake, but it consumes your 750 free instance hours per month and may go
+  against Render's fair use; it is optional and at your own risk.
+- **Memory**: the free instance has 512 MB of RAM. Uploads accept files up to
+  50 MB and are parsed in memory, so a large `.xlsx` can exhaust memory and
+  restart the service. Prefer `.csv` for big files or move to a paid instance.
+- **Disk**: ephemeral. The API only writes temporary files to `VIGIA_DATA_DIR`;
+  everything that matters lives in Neon.
+
+## 3. Vercel (web)
+
+1. In Vercel: **Add New > Project** and import the repository.
+2. **Root Directory**: `apps/web`. Keep **Include source files outside of the
+   Root Directory** enabled (default): the build needs the shared packages.
+3. Framework Preset: Next.js. `apps/web/vercel.json` already sets the install
+   command (`pnpm install --frozen-lockfile` from the monorepo root) and the
+   build command (builds `@vigia/epidemiology` and `@vigia/contracts` first,
+   then the web). Leave the dashboard overrides empty. Output Directory stays
+   `.next`.
+4. Add the environment variable below, for Production (and Preview if you want):
+
+   | Variable              | Required | Value / example                          |
+   | --------------------- | -------- | ---------------------------------------- |
+   | `NEXT_PUBLIC_API_URL` | yes      | `https://<service>.onrender.com` (no trailing slash) |
+
+   It is inlined at build time: changing it needs a redeploy.
+5. **Deploy**. Copy the final URL, e.g. `https://vigia.vercel.app`.
+
+`VIGIA_API_URL` is only for local development (the Next rewrite); do not set it
+on Vercel.
+
+## 4. Connect both sides
+
+1. In Render, set `VIGIA_CORS_ORIGINS` to the Vercel URL (exact origin, no path
+   and no trailing slash). Add every domain you use, separated by commas
+   (custom domain, preview domain).
+2. Save; Render redeploys. Wait for the health check.
+3. Open the Vercel URL and sign in with `VIGIA_ADMIN_EMAIL` /
+   `VIGIA_ADMIN_PASSWORD`. If the API was asleep, give the first request a minute.
+
+## 5. Updates
+
+Push to the deployed branch (`main`): Render rebuilds the API (and applies new
+migrations before starting) and Vercel rebuilds the web. Both deploy
+automatically from the Git integration.
+
+## 6. Local development variables
+
+Each app reads its own file; none is committed.
+
+- **`apps/api/.env`** (API; the root `.env` is only a fallback for older setups).
+- **`apps/web/.env.local`** (web; Next loads it automatically).
+- **`.env`** at the root: only the local docker compose PostgreSQL.
+
+| File                | Variable               | Required | Example placeholder                                              |
+| ------------------- | ---------------------- | -------- | ---------------------------------------------------------------- |
+| `.env` (root)       | `POSTGRES_USER`        | yes      | `vigia`                                                          |
+| `.env` (root)       | `POSTGRES_PASSWORD`    | yes      | `change-me`                                                      |
+| `.env` (root)       | `POSTGRES_DB`          | yes      | `vigia`                                                          |
+| `apps/api/.env`     | `VIGIA_DATABASE_URL`   | yes      | `postgresql://vigia:change-me@localhost:55432/vigia`             |
+| `apps/api/.env`     | `VIGIA_AUTH_SECRET`    | prod     | `change-me-with-at-least-32-random-characters`                   |
+| `apps/api/.env`     | `VIGIA_ADMIN_EMAIL`    | no       | `admin@vigia.local`                                              |
+| `apps/api/.env`     | `VIGIA_ADMIN_PASSWORD` | yes      | `change-me-admin`                                                |
+| `apps/api/.env`     | `VIGIA_CORS_ORIGINS`   | no       | `http://localhost:3000`                                          |
+| `apps/api/.env`     | `VIGIA_DATABASE_SSL`   | no       | `false`                                                          |
+| `apps/api/.env`     | `VIGIA_DATA_DIR`       | no       | `data`                                                           |
+| `apps/api/.env`     | `DEEPSEEK_API_KEY`     | no       | `sk-...`                                                         |
+| `apps/api/.env`     | `PORT`                 | no       | `3001`                                                           |
+| `apps/web/.env.local` | `VIGIA_API_URL`      | no       | `http://localhost:3001` (dev rewrite target, the default)        |
+| `apps/web/.env.local` | `NEXT_PUBLIC_API_URL`| no       | unset locally: the browser calls `/api` and Next forwards it     |
+
+Setting `NEXT_PUBLIC_API_URL` locally makes the browser call the API directly,
+so `VIGIA_CORS_ORIGINS` must include `http://localhost:3000`.
+
+## Troubleshooting
+
+| Symptom                                            | Cause and fix                                                                                                                                  |
+| -------------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------- |
+| Browser console: CORS error / blocked by CORS policy | `VIGIA_CORS_ORIGINS` does not contain the exact Vercel origin (scheme + host, no path, no trailing slash). Fix it on Render and redeploy.     |
+| Login or any request fails once, then works        | Render cold start (about a minute). Retry.                                                                                                     |
+| Requests go to `/api` on Vercel and return 404     | `NEXT_PUBLIC_API_URL` was missing at build time. Set it in Vercel and redeploy.                                                                |
+| Login returns 401                                  | Wrong email or password. They come from `VIGIA_ADMIN_EMAIL` / `VIGIA_ADMIN_PASSWORD` on the first start only; five failures lock the email for 15 minutes. |
+| `invalid configuration: ...` in Render logs        | A required variable is missing or weak (secret shorter than 32 characters, `change-me` password, no database URL). Fix and redeploy.         |
+| `SSL/TLS required`, `no pg_hba.conf entry`         | `VIGIA_DATABASE_SSL` is not `true` or the URL lacks `?sslmode=require`.                                                                        |
+| `self-signed certificate` / certificate errors     | Use `sslmode=no-verify` in the Neon URL.                                                                                                       |
+| `too many connections` on Neon                     | Use the pooled Neon string (`-pooler` host) in `VIGIA_DATABASE_URL`.                                                                           |
+| API restarts while uploading a big file            | Render free has 512 MB of RAM; use `.csv` or a bigger instance.                                                                                |
+| Vercel build fails with `Cannot find module @vigia/...` | Root Directory must be `apps/web` with source files outside it included, and `vercel.json` must not be overridden in the dashboard.      |

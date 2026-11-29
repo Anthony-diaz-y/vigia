@@ -1,7 +1,7 @@
 import { Global, Module } from '@nestjs/common'
 import { ConfigModule, ConfigService } from '@nestjs/config'
 
-import { APP_CONFIG, loadConfig, type AppConfig } from './app-config'
+import { APP_CONFIG, ENV_FILE_PATHS, loadConfig, type AppConfig } from './app-config'
 
 @Global()
 @Module({
@@ -9,7 +9,7 @@ import { APP_CONFIG, loadConfig, type AppConfig } from './app-config'
     ConfigModule.forRoot({
       isGlobal: true,
       cache: true,
-      envFilePath: ['.env', '../../.env'],
+      envFilePath: [...ENV_FILE_PATHS],
       ignoreEnvFile: process.env.NODE_ENV === 'test',
       load: [() => ({ app: loadConfig() })],
     }),

@@ -34,11 +34,11 @@ apps/api/src/cli/    Migrations and backfills run with tsx
 apps/web/            Next.js App Router + Tailwind dashboard
 packages/contracts/  Shared zod request/response contracts
 packages/epidemiology/ Canonical contract and numerical kernels
-docker/              PostgreSQL bootstrap for local development and tests
-docker/*.Dockerfile  Production images (API, web)
-deploy/              Caddyfile, server setup, update and backup scripts
-docker-compose.prod.yml  Production stack (Postgres, API, web, Caddy, backup)
-DEPLOYMENT.md        Oracle Cloud Always Free step-by-step guide
+docker/              API image used by Render (Dockerfile + entrypoint)
+docker-compose.yml   Local PostgreSQL for development and tests
+render.yaml          Render Blueprint (API)
+apps/web/vercel.json Vercel build settings (web)
+DEPLOYMENT.md        Vercel + Render + Neon step-by-step guide
 ```
 
 Golden request/response fixtures used by the PostgreSQL e2e suite live in
@@ -49,7 +49,10 @@ API structure and conventions: `apps/api/README.md`.
 
 ```bash
 pnpm install
-cp .env.example .env     # then replace every change-me value
+cp .env.example .env                           # root: only POSTGRES_* for docker compose
+cp apps/api/.env.example apps/api/.env         # API variables
+cp apps/web/.env.example apps/web/.env.local   # web variables
+# replace every change-me value
 docker compose up -d
 pnpm migration:run
 pnpm dev
@@ -57,11 +60,16 @@ pnpm dev
 
 - Dashboard: http://localhost:3000
 - API: http://localhost:3001/api
-- Next rewrites `/api/*` to `VIGIA_API_URL` (default `http://localhost:3001`).
+- Without `NEXT_PUBLIC_API_URL`, the web calls `/api` and Next rewrites it to
+  `VIGIA_API_URL` (default `http://localhost:3001`). With it set, the browser
+  calls that API URL directly (production on Vercel + Render).
 
-`.env` holds the only credentials: the PostgreSQL user, password and database
-that docker compose creates, the same values in `VIGIA_DATABASE_URL`, the
-session secret and the first administrator. `VIGIA_DATABASE_URL` is required.
+Variables are split by service. `apps/api/.env` (API; the root `.env` is only a
+fallback for older setups) holds the `VIGIA_*` settings and `DEEPSEEK_API_KEY`;
+`apps/web/.env.local` holds `VIGIA_API_URL` and `NEXT_PUBLIC_API_URL`; the root
+`.env` keeps only the PostgreSQL user, password and database that docker compose
+creates (the same values go in `VIGIA_DATABASE_URL`). Full tables are in
+`DEPLOYMENT.md`. `VIGIA_DATABASE_URL` is required.
 `VIGIA_ADMIN_PASSWORD` has no default: the API refuses to start without it while
 the `users` table is empty (migrations and backfills do not need it).
 Optional settings and their defaults: `PORT` (3001), `VIGIA_SESSION_HOURS` (12),
@@ -159,10 +167,11 @@ aggregates all uploads.
 
 ## Deployment
 
-Vigia runs for free on one Oracle Cloud Always Free Ampere A1 VM with Docker
-Compose (PostgreSQL, API, web, Caddy with automatic HTTPS and daily backups).
-Step-by-step guide from account creation to a working HTTPS URL, updates,
-backups and troubleshooting: `DEPLOYMENT.md`.
+Vigia runs for free on three services: the web on Vercel, the API on Render
+(Docker, `render.yaml`) and PostgreSQL on Neon. The browser calls the API
+directly through `NEXT_PUBLIC_API_URL`, so 50 MB uploads skip Vercel's body
+limit. Step-by-step guide, variables, updates and troubleshooting (Render cold
+start, CORS, SSL): `DEPLOYMENT.md`.
 
 ## Data sources
 

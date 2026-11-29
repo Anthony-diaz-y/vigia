@@ -2,9 +2,8 @@ import { existsSync, readFileSync } from 'node:fs'
 import { resolve } from 'node:path'
 import { parseEnv } from 'node:util'
 
-import { normalizeDatabaseUrl } from '../src/common/config/app-config'
+import { ENV_FILE_PATHS, normalizeDatabaseUrl } from '../src/common/config/app-config'
 
-const ENV_FILES = ['.env', '../../.env']
 const TEST_DATABASE_NAME = /^[a-z0-9_]+_test$/
 
 export interface TestDatabase {
@@ -19,7 +18,7 @@ function appDatabaseUrl(): string | undefined {
   if (process.env.VIGIA_DATABASE_URL) {
     return process.env.VIGIA_DATABASE_URL
   }
-  for (const path of ENV_FILES) {
+  for (const path of ENV_FILE_PATHS) {
     const candidate = resolve(path)
     if (existsSync(candidate)) {
       return parseEnv(readFileSync(candidate, 'utf8')).VIGIA_DATABASE_URL

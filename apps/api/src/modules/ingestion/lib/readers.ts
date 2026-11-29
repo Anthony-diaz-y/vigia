@@ -2,15 +2,17 @@ import { createHash } from 'node:crypto'
 import { extname } from 'node:path'
 
 import { detect } from 'chardet'
-import { parse } from 'csv-parse/sync'
+import { parse } from 'csv-parse'
 import ExcelJS from 'exceljs'
 import iconv from 'iconv-lite'
 
+import { YIELD_EVERY, yieldToEventLoop } from './cooperative'
 import { EmptyFile, FileTooLarge, UnsupportedFile } from './errors'
 
 const MAX_BYTES = 50 * 1024 * 1024
 const MAX_ROWS = 2_000_000
 const MAX_COLUMNS = 200
+const PARSE_CHUNK_CHARS = 256 * 1024
 
 const CSV_SUFFIXES = new Set(['.csv', '.txt'])
 const XLSX_SUFFIXES = new Set(['.xlsx'])
@@ -52,7 +54,7 @@ export async function readTable(data: Buffer, filename: string): Promise<RawTabl
   if (CSV_SUFFIXES.has(suffix)) {
     const decoded = decodeText(data)
     const delimiter = sniffDelimiter(decoded.text)
-    rows = parseCsv(decoded.text, delimiter)
+    rows = await parseCsv(decoded.text, delimiter)
     table = {
       sourceFormat: 'csv',
       encoding: decoded.encoding,
@@ -75,20 +77,33 @@ export async function readTable(data: Buffer, filename: string): Promise<RawTabl
   if (headers.length > MAX_COLUMNS) {
     throw new FileTooLarge('file exceeds column budget', MAX_COLUMNS, headers.length)
   }
-  const body = rows.slice(1)
-  if (body.length > MAX_ROWS) {
-    throw new FileTooLarge('file exceeds row budget', MAX_ROWS, body.length)
+  const bodyLength = rows.length - 1
+  if (bodyLength > MAX_ROWS) {
+    throw new FileTooLarge('file exceeds row budget', MAX_ROWS, bodyLength)
   }
-  if (body.length === 0) {
+  if (bodyLength === 0) {
     throw new EmptyFile()
   }
 
   return {
     ...table,
     columns: headers,
-    rows: body.map((row) => rowToRecord(headers, row)),
+    rows: await toRecords(headers, rows),
     sizeBytes: data.length,
   }
+}
+
+// Convierte las filas (sin el encabezado) a objetos, soltando cada fila de texto al convertirla
+async function toRecords(headers: string[], rows: string[][]): Promise<Record<string, string>[]> {
+  const records: Record<string, string>[] = []
+  for (let index = 1; index < rows.length; index += 1) {
+    if (index % YIELD_EVERY === 0) {
+      await yieldToEventLoop()
+    }
+    records.push(rowToRecord(headers, rows[index] ?? []))
+    rows[index] = []
+  }
+  return records
 }
 
 // Convierte una fila en un objeto indexado por los encabezados
@@ -166,10 +181,11 @@ function countOutsideQuotes(text: string, delimiter: string): number {
   return count
 }
 
-// Parsea el CSV y rechaza filas con más campos que el encabezado
-function parseCsv(text: string, delimiter: string): string[][] {
+// Parsea el CSV por bloques cediendo el turno entre ellos y rechaza filas con más campos que el encabezado
+async function parseCsv(text: string, delimiter: string): Promise<string[][]> {
   try {
-    const records = parse(text, {
+    const records: string[][] = []
+    const parser = parse({
       delimiter,
       columns: false,
       skip_empty_lines: true,
@@ -177,7 +193,20 @@ function parseCsv(text: string, delimiter: string): string[][] {
       cast: false,
       trim: false,
       bom: false,
-    }) as string[][]
+    })
+    parser.on('data', (record: string[]) => records.push(record))
+    const done = new Promise<void>((resolve, reject) => {
+      parser.on('error', reject)
+      parser.on('end', resolve)
+    })
+    // Evita un rechazo sin manejar si el error llega mientras se cede el turno
+    done.catch(() => undefined)
+    for (let start = 0; start < text.length; start += PARSE_CHUNK_CHARS) {
+      parser.write(text.slice(start, start + PARSE_CHUNK_CHARS))
+      await yieldToEventLoop()
+    }
+    parser.end()
+    await done
     const width = records[0]?.length ?? 0
     for (let index = 1; index < records.length; index += 1) {
       if ((records[index]?.length ?? 0) > width) {

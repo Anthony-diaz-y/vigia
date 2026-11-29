@@ -21,6 +21,7 @@ import {
 } from '@vigia/epidemiology'
 
 import type { ColumnSample, DatasetSuggestion, SuggestColumns } from './columns'
+import { mapInChunks, yieldToEventLoop } from './cooperative'
 import { NoUsefulColumns } from './errors'
 import type { QualityIssue } from './quality'
 import {
@@ -44,6 +45,7 @@ import {
   ruleSuggestion,
   type ColumnProfile,
 } from './profile'
+import { MAX_ANALYSIS_ROWS, sampleRows } from './sample'
 import { inferTopic } from './topic'
 import { typedRows, type TypedValue } from './typed-rows'
 
@@ -133,7 +135,7 @@ export async function ingestUpload(request: IngestRequest): Promise<IngestResult
   const columns = uniqueLabels(
     usableColumns(
       protectPersonalData(
-        request.columns ? reviewedColumns(table, request.columns) : tableRules(table, config),
+        request.columns ? reviewedColumns(table, request.columns) : await tableRules(table, config),
         pii,
       ),
     ),
@@ -144,8 +146,8 @@ export async function ingestUpload(request: IngestRequest): Promise<IngestResult
   const epi = mapping.missingRequired.length === 0
   const topic = request.topic ?? config.disease.toLowerCase()
   const disease = topic.trim().toUpperCase() || UNTITLED_TOPIC
-  const normalized = epi ? normalize(table.rows, mapping, { ...config, disease }) : null
-  const genericRows = typedRows(table.rows, columns)
+  const normalized = epi ? await normalize(table.rows, mapping, { ...config, disease }) : null
+  const genericRows = await mapInChunks(table.rows, (chunk) => typedRows(chunk, columns))
 
   return {
     fileHash,
@@ -170,23 +172,25 @@ export async function ingestUpload(request: IngestRequest): Promise<IngestResult
 }
 
 // Sugiere los roles de todas las columnas de la tabla usando solo reglas
-function tableRules(table: RawTable, config: SourceConfig): DatasetColumn[] {
+async function tableRules(table: RawTable, config: SourceConfig): Promise<DatasetColumn[]> {
   return columnsFromMapping(table, resolveMapping(table.columns, config).mapping)
 }
 
 // Deriva los roles de la tabla a partir de un mapeo campo → columna y del perfil de cada columna
-export function columnsFromMapping(
+export async function columnsFromMapping(
   table: RawTable,
   aliasMapping: Record<string, string>,
-): DatasetColumn[] {
-  const profiles = new Map(
-    table.columns.map((name) => [name, profileColumn(table.rows.map((row) => row[name] ?? ''))]),
-  )
-  return ruleColumns(table.columns, profiles, aliasMapping, codeLevels(table))
+): Promise<DatasetColumn[]> {
+  const profiles = new Map<string, ColumnProfile>()
+  for (const name of table.columns) {
+    profiles.set(name, profileColumn(table.rows.map((row) => row[name] ?? '')))
+    await yieldToEventLoop()
+  }
+  return ruleColumns(table.columns, profiles, aliasMapping, await codeLevels(table))
 }
 
 // Columnas de la tabla que guardan códigos UBIGEO, con el nivel de lugar de cada una
-function codeLevels(table: RawTable): Map<string, UbigeoLevel> {
+async function codeLevels(table: RawTable): Promise<Map<string, UbigeoLevel>> {
   const levels = new Map<string, UbigeoLevel>()
   for (const name of table.columns) {
     const level = placeCodeLevel(
@@ -196,6 +200,7 @@ function codeLevels(table: RawTable): Map<string, UbigeoLevel> {
     if (level) {
       levels.set(name, level)
     }
+    await yieldToEventLoop()
   }
   return levels
 }
@@ -265,14 +270,15 @@ function usableColumns(columns: DatasetColumn[]): DatasetColumn[] {
 export async function previewUpload(
   request: Pick<IngestRequest, 'data' | 'filename' | 'source'>,
   suggest?: SuggestColumns,
+  maxRows: number = MAX_ANALYSIS_ROWS,
 ): Promise<UploadPreview> {
   const config = loadSourceConfig(request.source)
-  const table = await readTable(request.data, request.filename)
+  const { table, totalRows } = await readSample(request.data, request.filename, maxRows)
   const pii = findPii(table.columns, config)
-  const rules = tableRules(table, config)
+  const rules = await tableRules(table, config)
   const samples = columnSamples(table, new Map(rules.map((column) => [column.name, column.kind])))
 
-  const codeLevelsByName = codeLevels(table)
+  const codeLevelsByName = await codeLevels(table)
   const codes = new Map(
     rules
       .filter(
@@ -306,7 +312,7 @@ export async function previewUpload(
     ),
   )
   const aliasNames = new Set(Object.values(resolveMapping(table.columns, config).mapping))
-  const suggested = mergeSuggestions(rules, ai, aliasNames, codeLevels(table))
+  const suggested = mergeSuggestions(rules, ai, aliasNames, codeLevelsByName)
   const timeChecked = checkTimeRanges(
     suggested.map((item) => item.column),
     table,
@@ -360,7 +366,7 @@ export async function previewUpload(
     source: request.source,
     title: ai?.title ?? basename(request.filename, extname(request.filename)),
     topic: ai?.topic ?? inferTopic(request.filename, request.source, toEpiMapping(rules)),
-    rows: table.rows.length,
+    rows: totalRows,
     suggested_by: ai ? 'deepseek' : 'rules',
     columns: merged.map(({ column, reason }) => ({
       ...column,
@@ -372,6 +378,16 @@ export async function previewUpload(
     place_levels: PLACE_LEVEL_INFO.map((level) => ({ ...level })),
     pii_detected: pii,
   }
+}
+
+// Lee la tabla y deja solo una muestra para analizarla; devuelve también el total de filas del archivo
+async function readSample(
+  data: Buffer,
+  filename: string,
+  maxRows: number,
+): Promise<{ table: RawTable; totalRows: number }> {
+  const full = await readTable(data, filename)
+  return { table: { ...full, rows: sampleRows(full.rows, maxRows) }, totalRows: full.rows.length }
 }
 
 // Conserva el significado de los valores solo en categorías y solo para códigos reales de la columna

@@ -13,6 +13,7 @@ import {
   splitLocation,
 } from '@vigia/epidemiology'
 
+import { YIELD_EVERY, yieldToEventLoop } from './cooperative'
 import { IssueCollector, type QualityIssue } from './quality'
 import type { MappingResult, SourceConfig } from './mapping'
 
@@ -82,19 +83,19 @@ interface CasesResult {
 const NUMERIC_PATTERN = /^[+-]?(?:\d+(?:\.\d*)?|\.\d+)(?:[eE][+-]?\d+)?$/
 
 // Convierte las filas crudas al contrato canónico, registra problemas y deduplica
-export function normalize(
+export async function normalize(
   raw: Record<string, string>[],
   mapping: MappingResult,
   config: SourceConfig,
-): NormalizedTable {
+): Promise<NormalizedTable> {
   const issues = new IssueCollector()
   const count = raw.length
 
-  const ubigeo = ubigeoValues(columnValues(raw, mapping, 'ubigeo'), count)
-  const time = timeValues(raw, mapping, count)
+  const ubigeo = await ubigeoValues(columnValues(raw, mapping, 'ubigeo'), count)
+  const time = await timeValues(raw, mapping, count)
   const { year, week } = time
-  const place = placeValues(raw, mapping, count)
-  const cases = casesValues(columnValues(raw, mapping, 'cases'), count)
+  const place = await placeValues(raw, mapping, count)
+  const cases = await casesValues(columnValues(raw, mapping, 'cases'), count)
 
   issues.addMany(
     'missing_ubigeo',
@@ -152,10 +153,14 @@ export function normalize(
     rawSamples(raw, mapping, mapping.mapping.location ? 'location' : 'department', place.missing),
   )
 
-  const assembled = assemble(raw, mapping, config, ubigeo, place, year, week, cases, issues)
+  const assembled = await assemble(raw, mapping, config, ubigeo, place, year, week, cases, issues)
 
-  const valid = assembled.filter((_, index) => {
-    return !(
+  const valid: InternalRow[] = []
+  for (let index = 0; index < assembled.length; index += 1) {
+    if (index > 0 && index % YIELD_EVERY === 0) {
+      await yieldToEventLoop()
+    }
+    const dropped =
       ubigeo.missing[index] ||
       ubigeo.invalid[index] ||
       year.unparseable[index] ||
@@ -167,10 +172,12 @@ export function normalize(
       cases.missing[index] ||
       cases.invalid[index] ||
       cases.negative[index]
-    )
-  })
+    if (!dropped) {
+      valid.push(assembled[index] as InternalRow)
+    }
+  }
   const rowsDropped = count - valid.length
-  const { rows, duplicatesCollapsed } = deduplicate(valid)
+  const { rows, duplicatesCollapsed } = await deduplicate(valid)
 
   return {
     rows,
@@ -212,7 +219,7 @@ function numeric(text: string): number | null {
 }
 
 // Normaliza los UBIGEO a 6 dígitos y marca faltantes o inválidos; sin columna, queda vacío
-function ubigeoValues(values: string[] | null, count: number): UbigeoResult {
+async function ubigeoValues(values: string[] | null, count: number): Promise<UbigeoResult> {
   if (values === null) {
     return {
       values: Array.from({ length: count }, () => ''),
@@ -222,7 +229,10 @@ function ubigeoValues(values: string[] | null, count: number): UbigeoResult {
   }
   const texts = textValues(values, count)
   const result: UbigeoResult = { values: [], missing: [], invalid: [] }
-  for (const text of texts) {
+  for (const [index, text] of texts.entries()) {
+    if (index > 0 && index % YIELD_EVERY === 0) {
+      await yieldToEventLoop()
+    }
     const normalized = text.replace(/\.0+$/, '')
     const missing = normalized === ''
     const usable = /^\d+$/.test(normalized) && normalized.length <= UBIGEO_LENGTH
@@ -234,15 +244,18 @@ function ubigeoValues(values: string[] | null, count: number): UbigeoResult {
 }
 
 // Convierte a enteros y marca los ilegibles o fuera del rango permitido
-function boundedIntValues(
+async function boundedIntValues(
   values: string[] | null,
   count: number,
   low: number,
   high: number,
-): BoundedIntResult {
+): Promise<BoundedIntResult> {
   const texts = textValues(values, count)
   const result: BoundedIntResult = { values: [], unparseable: [], outOfRange: [] }
-  for (const text of texts) {
+  for (const [index, text] of texts.entries()) {
+    if (index > 0 && index % YIELD_EVERY === 0) {
+      await yieldToEventLoop()
+    }
     const number = numeric(text)
     const whole = number !== null && number % 1 === 0 ? number : null
     result.values.push(whole)
@@ -253,17 +266,17 @@ function boundedIntValues(
 }
 
 // Obtiene año y semana de sus columnas o, si faltan, los calcula desde la fecha del caso
-function timeValues(
+async function timeValues(
   raw: Record<string, string>[],
   mapping: MappingResult,
   count: number,
-): TimeResult {
+): Promise<TimeResult> {
   const explicit = mapping.mapping.year !== undefined && mapping.mapping.epi_week !== undefined
   const dates = explicit ? null : columnValues(raw, mapping, 'event_date')
   if (dates === null) {
     return {
-      year: boundedIntValues(columnValues(raw, mapping, 'year'), count, MIN_YEAR, MAX_YEAR),
-      week: boundedIntValues(
+      year: await boundedIntValues(columnValues(raw, mapping, 'year'), count, MIN_YEAR, MAX_YEAR),
+      week: await boundedIntValues(
         columnValues(raw, mapping, 'epi_week'),
         count,
         MIN_EPI_WEEK,
@@ -277,7 +290,10 @@ function timeValues(
   const year: BoundedIntResult = { values: [], unparseable: [], outOfRange: [] }
   const week: BoundedIntResult = { values: [], unparseable: [], outOfRange: [] }
   const invalidDate: boolean[] = []
-  for (const text of dates) {
+  for (const [index, text] of dates.entries()) {
+    if (index > 0 && index % YIELD_EVERY === 0) {
+      await yieldToEventLoop()
+    }
     const date = parseDate(text)
     const parts = date ? epiWeekOf(date) : null
     invalidDate.push(parts === null)
@@ -292,11 +308,11 @@ function timeValues(
 }
 
 // Arma departamento, provincia y distrito desde sus columnas o desde la ubicación combinada
-function placeValues(
+async function placeValues(
   raw: Record<string, string>[],
   mapping: MappingResult,
   count: number,
-): PlaceResult {
+): Promise<PlaceResult> {
   const upper = (canonical: string) =>
     textValues(columnValues(raw, mapping, canonical), count).map((value) => value.toUpperCase())
   const department = upper('department')
@@ -305,12 +321,15 @@ function placeValues(
 
   const locations = columnValues(raw, mapping, 'location')
   if (locations !== null) {
-    locations.forEach((text, index) => {
+    for (const [index, text] of locations.entries()) {
+      if (index > 0 && index % YIELD_EVERY === 0) {
+        await yieldToEventLoop()
+      }
       const parts = splitLocation(text)
       department[index] = department[index] || parts.department
       province[index] = province[index] || parts.province
       district[index] = district[index] || parts.district
-    })
+    }
   }
 
   const ubigeoMapped = mapping.mapping.ubigeo !== undefined
@@ -323,7 +342,7 @@ function placeValues(
 }
 
 // Lee el conteo de casos (o 1 por fila) y marca faltantes, inválidos y negativos
-function casesValues(values: string[] | null, count: number): CasesResult {
+async function casesValues(values: string[] | null, count: number): Promise<CasesResult> {
   if (values === null) {
     return {
       values: Array.from({ length: count }, () => 1),
@@ -334,7 +353,10 @@ function casesValues(values: string[] | null, count: number): CasesResult {
   }
   const texts = textValues(values, count)
   const result: CasesResult = { values: [], missing: [], invalid: [], negative: [] }
-  for (const text of texts) {
+  for (const [index, text] of texts.entries()) {
+    if (index > 0 && index % YIELD_EVERY === 0) {
+      await yieldToEventLoop()
+    }
     const number = numeric(text)
     const missing = text === ''
     result.values.push(number)
@@ -366,7 +388,7 @@ function rawSamples(
 }
 
 // Arma las filas internas con texto normalizado, sexo, grupo de edad y enfermedad
-function assemble(
+async function assemble(
   raw: Record<string, string>[],
   mapping: MappingResult,
   config: SourceConfig,
@@ -376,7 +398,7 @@ function assemble(
   week: BoundedIntResult,
   cases: CasesResult,
   issues: IssueCollector,
-): InternalRow[] {
+): Promise<InternalRow[]> {
   const count = raw.length
   const upper = (values: string[] | null): string[] =>
     textValues(values, count).map((value) => value.toUpperCase())
@@ -406,9 +428,13 @@ function assemble(
     diseaseMismatch,
   )
 
-  return raw.map((_, index) => {
+  const assembled: InternalRow[] = []
+  for (let index = 0; index < count; index += 1) {
+    if (index > 0 && index % YIELD_EVERY === 0) {
+      await yieldToEventLoop()
+    }
     const ageGroup = ageGroupValue(ageValues[index] ?? '', ageType[index] ?? '')
-    return {
+    assembled.push({
       disease: disease[index] ?? config.disease,
       ubigeo: ubigeo.values[index] ?? '',
       year: year.values[index] ?? null,
@@ -423,8 +449,9 @@ function assemble(
       diagnosis: diagnosis[index] ?? '',
       diagnosis_type: diagnosisType[index] ?? '',
       cases: cases.values[index] ?? null,
-    }
-  })
+    })
+  }
+  return assembled
 }
 
 // Asigna la banda de edad según la edad y su unidad (meses, días u horas cuentan como <1)
@@ -446,12 +473,15 @@ function ageGroupValue(age: string, ageType: string): string {
 }
 
 // Agrupa filas por clave sumando casos y cuenta cuántos duplicados se colapsaron
-function deduplicate(rows: InternalRow[]): {
+async function deduplicate(rows: InternalRow[]): Promise<{
   rows: CanonicalRow[]
   duplicatesCollapsed: number
-} {
+}> {
   const grouped = new Map<string, CanonicalRow>()
-  for (const row of rows) {
+  for (const [index, row] of rows.entries()) {
+    if (index > 0 && index % YIELD_EVERY === 0) {
+      await yieldToEventLoop()
+    }
     if (row.year === null || row.epi_week === null || row.cases === null) {
       continue
     }

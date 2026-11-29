@@ -14,6 +14,7 @@ import { SurveillanceCaseEntity } from '../../datasets/entities/surveillance-cas
 import { UploadEntity } from '../../datasets/entities/upload.entity'
 import { toUploadDto } from '../../datasets/lib/upload.mapper'
 import { ColumnAdvisor } from './column-advisor'
+import { yieldToEventLoop } from '../lib/cooperative'
 import { ingestUpload, previewUpload, type IngestRequest, type IngestResult } from '../lib/ingest'
 import type { CanonicalRow } from '../lib/normalize'
 
@@ -98,46 +99,50 @@ export class IngestionService {
           await manager.save(issues)
         }
 
-        const caseRows = result.rows.map((row) => ({
-          uploadId: upload.id,
-          disease: row.disease,
-          ubigeo: row.ubigeo,
-          year: row.year,
-          epiWeek: row.epi_week,
-          department: row.department,
-          province: row.province,
-          district: row.district,
-          directorate: row.directorate,
-          sex: row.sex,
-          ageGroup: row.age_group,
-          ageType: row.age_type,
-          diagnosis: row.diagnosis,
-          diagnosisType: row.diagnosis_type,
-          cases: row.cases,
-          naturalKey: naturalKey(row),
-        }))
-
-        const datasetRows = result.genericRows.map((row, index) => ({
-          uploadId: upload.id,
-          rowNumber: index + 1,
-          data: row,
-        }))
-        for (let index = 0; index < datasetRows.length; index += INSERT_CHUNK_SIZE) {
+        // Construye cada lote al insertarlo y cede el turno entre lotes para no bloquear la API
+        for (let index = 0; index < result.genericRows.length; index += INSERT_CHUNK_SIZE) {
           await manager
             .createQueryBuilder()
             .insert()
             .into(DatasetRowEntity)
-            .values(datasetRows.slice(index, index + INSERT_CHUNK_SIZE))
+            .values(
+              result.genericRows.slice(index, index + INSERT_CHUNK_SIZE).map((row, offset) => ({
+                uploadId: upload.id,
+                rowNumber: index + offset + 1,
+                data: row,
+              })),
+            )
             .execute()
+          await yieldToEventLoop()
         }
 
-        for (let index = 0; index < caseRows.length; index += INSERT_CHUNK_SIZE) {
+        for (let index = 0; index < result.rows.length; index += INSERT_CHUNK_SIZE) {
           await manager
             .createQueryBuilder()
             .insert()
             .into(SurveillanceCaseEntity)
-            .values(caseRows.slice(index, index + INSERT_CHUNK_SIZE))
+            .values(
+              result.rows.slice(index, index + INSERT_CHUNK_SIZE).map((row) => ({
+                uploadId: upload.id,
+                disease: row.disease,
+                ubigeo: row.ubigeo,
+                year: row.year,
+                epiWeek: row.epi_week,
+                department: row.department,
+                province: row.province,
+                district: row.district,
+                directorate: row.directorate,
+                sex: row.sex,
+                ageGroup: row.age_group,
+                ageType: row.age_type,
+                diagnosis: row.diagnosis,
+                diagnosisType: row.diagnosis_type,
+                cases: row.cases,
+                naturalKey: naturalKey(row),
+              })),
+            )
             .execute()
+          await yieldToEventLoop()
         }
 
         return upload
